@@ -1,6 +1,7 @@
 package art.limitium.kafe.kscore.kstreamcore.processor;
 
 import art.limitium.kafe.kscore.kstreamcore.Broadcast;
+import art.limitium.kafe.kscore.kstreamcore.GlobalStore;
 import art.limitium.kafe.kscore.kstreamcore.Downstream;
 import art.limitium.kafe.kscore.kstreamcore.KSTopology;
 import art.limitium.kafe.kscore.kstreamcore.Topic;
@@ -57,9 +58,25 @@ public class ExtendedProcessorContext<KIn, VIn, KOut, VOut> extends ProcessorCon
 
     Map<String, StateStore> stores = new HashMap<>();
 
+    /**
+     * Gets a global store by its definition, typed: {@code RatesStore rates = context.getStateStore(RATES)}.
+     *
+     * @param globalStore definition the processor declared with
+     *                    {@link KSTopology.ProcessorDefinition#withGlobalStores(GlobalStore[])}
+     * @return the store
+     * @throws IllegalStateException when the processor did not declare it
+     */
+    public <S extends StateStore> S getStateStore(GlobalStore<?, ?, S> globalStore) {
+        return getStateStore(globalStore.name());
+    }
+
     @Override
     @SuppressWarnings({"unchecked", "rawtypes"})
     public <S extends StateStore> S getStateStore(String name) {
+        if (processorMeta.topologyGlobalStoreNames.contains(name) && !processorMeta.globalStoreNames.contains(name)) {
+            throw new IllegalStateException("Processor " + processorMeta.name + " reads global store " + name
+                    + " without declaring it: add withGlobalStores to its definition");
+        }
         return (S) stores.computeIfAbsent(name, s -> {
             S stateStore = ExtendedProcessorContext.this.context.getStateStore(name);
 

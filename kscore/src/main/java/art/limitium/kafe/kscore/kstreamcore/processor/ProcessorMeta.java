@@ -17,4 +17,10 @@ public class ProcessorMeta<KIn, VIn, KOut, VOut> {
     public Map<String, DownstreamDefinition<?, ? extends KOut, ? extends VOut>> downstreamDefinitions = new HashMap<>();
 
     public Set<String> storeNames = new HashSet<>();
+
+    /** Global stores the processor declared it reads. */
+    public Set<String> globalStoreNames = new HashSet<>();
+
+    /** Every global store of the topology, set as it is built: the processor reads only those it declared. */
+    public Set<String> topologyGlobalStoreNames = Set.of();
 }

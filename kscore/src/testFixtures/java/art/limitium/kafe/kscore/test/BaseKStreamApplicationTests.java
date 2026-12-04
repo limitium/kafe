@@ -120,6 +120,18 @@ public class BaseKStreamApplicationTests {
                 }
             }
 
+            /**
+             * @return the next record of the topic, or {@code null} when none came within the timeout
+             */
+            public ConsumerRecord<byte[], byte[]> pollRecordFrom(String topic, long timeoutInMillis) {
+                assertTopic(topic);
+                try {
+                    return received.get(topic).poll(timeoutInMillis, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+
             public List<ConsumerRecord<byte[], byte[]>> getAllRecordsFrom(String topic, int timeoutInMillis) {
                 assertTopic(topic);
                 try {
@@ -282,6 +294,16 @@ public class BaseKStreamApplicationTests {
 
     protected <K, V> ConsumerRecord<K, V> waitForRecordFrom(String topic, Serde<K> keySerde, Serde<V> valueSerde) {
         return createConsumedRecord(waitForRecordFrom(topic, DEFAULT_READ_TIMEOUT_SECONDS), keySerde, valueSerde);
+    }
+
+    /**
+     * Next record of a {@link Topic} without failing when there is none, to wait on several topics at once.
+     *
+     * @return the record, or {@code null} when none came within the timeout
+     */
+    protected <K, V> ConsumerRecord<K, V> pollRecordFrom(Topic<K, V> topic, long timeoutInMillis) {
+        ConsumerRecord<byte[], byte[]> record = consumer.pollRecordFrom(topic.topic, timeoutInMillis);
+        return record == null ? null : createConsumedRecord(record, topic.keySerde, topic.valueSerde);
     }
 
     protected List<ConsumerRecord<byte[], byte[]>> getAllRecordsFrom(String topic, int timeoutInMillis) {

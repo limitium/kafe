@@ -9,6 +9,7 @@ import art.limitium.kafe.kscore.kstreamcore.processor.ProcessorMeta;
 import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.processor.StateStore;
 import org.apache.kafka.streams.processor.StreamPartitioner;
 import org.apache.kafka.streams.processor.TopicNameExtractor;
 import org.apache.kafka.streams.processor.api.ProcessorSupplier;
@@ -188,6 +189,7 @@ public class KSTopology {
         private final Set<SinkDefinition<? extends kO, ? extends vO>> sinks = new HashSet<>();
         private Set<DownstreamDefinition<?, ? extends kO, ? extends vO>> downstreams = new HashSet<>();
         private final Set<StoreBuilder<?>> stores = new HashSet<>();
+        private final Set<GlobalStore<?, ?, ?>> globalStores = new LinkedHashSet<>();
 
         public ProcessorDefinition(KSTopology ksTopology, ExtendedProcessorSupplier<kI, vI, kO, vO> processorSupplier) {
             this.ksTopology = ksTopology;
@@ -226,6 +228,22 @@ public class KSTopology {
             }
             this.stores.addAll(builderSet);
             this.processorSupplier.processorMeta.storeNames.addAll(builderSet.stream().map(StoreBuilder::name).collect(Collectors.toSet()));
+            return this;
+        }
+
+        /**
+         * Declares the global stores the processor reads, and adds them to the topology. A processor reads only the
+         * global stores it declares; one that {@link GlobalStore#requiresDLQ()} needs {@link #withDLQ} too, or the
+         * topology does not build.
+         *
+         * @param globalStores global store definitions
+         * @return processor builder
+         */
+        public ProcessorDefinition<kI, vI, kO, vO> withGlobalStores(GlobalStore<?, ?, ?>... globalStores) {
+            for (GlobalStore<?, ?, ?> globalStore : globalStores) {
+                this.globalStores.add(globalStore);
+                this.processorSupplier.processorMeta.globalStoreNames.add(globalStore.name());
+            }
             return this;
         }
 
@@ -390,6 +408,9 @@ public class KSTopology {
 
         String topicPrefix = config.asProperties().getProperty(KStreamConfig.MANAGED_TOPIC_PREFIX);
 
+        Map<String, GlobalStore<?, ?, ?>> globalStores = collectGlobalStores();
+        globalStores.values().forEach(this::buildGlobalStore);
+
         //Collect all downstream from all mentions
         Set<DownstreamDefinition<?, ?, ?>> downstreamDefinitions = processors.stream()
                 .flatMap((processorDefinition) -> processorDefinition.downstreams.stream())
@@ -474,6 +495,7 @@ public class KSTopology {
                 }
             });
 
+            processor.processorSupplier.processorMeta.topologyGlobalStoreNames = globalStores.keySet();
             topology.addProcessor(
                     processorName(processor.processorSupplier),
                     processor.processorSupplier,
@@ -538,6 +560,41 @@ public class KSTopology {
 
             topology.addStateStore(store, processorNames);
         });
+    }
+
+    /**
+     * Global stores the processors declared, by name. Fails when two different ones share a name, and when a processor
+     * declares one that requires a DLQ without having one: that processor would stop the application on the first
+     * message the store cannot serve.
+     */
+    private Map<String, GlobalStore<?, ?, ?>> collectGlobalStores() {
+        Map<String, GlobalStore<?, ?, ?>> globalStores = new LinkedHashMap<>();
+        for (ProcessorDefinition<?, ?, ?, ?> processor : processors) {
+            for (GlobalStore<?, ?, ?> globalStore : processor.globalStores) {
+                GlobalStore<?, ?, ?> known = globalStores.putIfAbsent(globalStore.name(), globalStore);
+                if (known != null && !known.equals(globalStore)) {
+                    throw new IllegalStateException("Two different global stores are named " + globalStore.name()
+                            + ": declare one definition in every processor that reads it");
+                }
+                ProcessorMeta<?, ?, ?, ?> meta = processor.processorSupplier.processorMeta;
+                if (globalStore.requiresDLQ() && (meta.dlqTopic == null || meta.dlqTransformer == null)) {
+                    throw new IllegalStateException("Processor " + meta.name + " reads global store " + globalStore.name()
+                            + ", which sends the messages it cannot serve to the DLQ, and has no DLQ: add withDLQ to it");
+                }
+            }
+        }
+        return globalStores;
+    }
+
+    private <K, V, S extends StateStore> void buildGlobalStore(GlobalStore<K, V, S> globalStore) {
+        topology.addGlobalStore(
+                globalStore.store(),
+                sourceName(globalStore.topic()),
+                globalStore.topic().keySerde.deserializer(),
+                globalStore.topic().valueSerde.deserializer(),
+                globalStore.topic().topic,
+                processorName("GlobalStoreUpdater-" + globalStore.name()),
+                globalStore.updater());
     }
 
     @SuppressWarnings("rawtypes")
