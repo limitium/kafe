@@ -246,7 +246,7 @@ public class KSTopology {
         }
 
         @SuppressWarnings("unchecked")
-        public ProcessorDefinition<kI, vI, kO, vO> withBroadcast(Broadcast<? extends vO> broadcast) {
+        public ProcessorDefinition<kI, vI, kO, vO> withBroadcast(Broadcast<?, ? extends vO> broadcast) {
             sinks.add((SinkDefinition<? extends kO, ? extends vO>) broadcast);
             return this;
         }

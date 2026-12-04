@@ -20,8 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 @KafkaTest(
         topics = {"test.in.topic.1"},
@@ -42,7 +44,7 @@ class KSTopologyTest extends BaseKStreamApplicationTests {
     public static final Topic<String, String> SINK1 = new Topic<>("test.out.topic.1", Serdes.String(), Serdes.String());
     public static final Topic<String, String> SINK2 = new Topic<>("test.out.topic.2", Serdes.String(), Serdes.String());
     public static final Topic<Integer, String> BROADCAST_TOPIC = new Topic<>("test.out.broadcast.1", Serdes.Integer(), Serdes.String());
-    public static final Broadcast<String> BROADCAST = new Broadcast<>(BROADCAST_TOPIC);
+    public static final Broadcast<Integer, String> BROADCAST = new Broadcast<>(BROADCAST_TOPIC);
     public static final Topic<Integer, String> DLQ = new Topic<>("test.out.dlq.1", Serdes.Integer(), Serdes.String());
     public static final int BORADCAST_KEY_TRIGGER = -13;
     public static final int DLQ_CONTEXT_TEST_KEY = -99;
@@ -63,7 +65,7 @@ class KSTopologyTest extends BaseKStreamApplicationTests {
             @Override
             public void process(Record<Integer, Long> record) {
                 if (record.key() == BORADCAST_KEY_TRIGGER) {
-                    context.broadcast(BROADCAST, "B13");
+                    context.broadcast(BROADCAST, record.withValue("B13"));
                     return;
                 }
                 if (record.key() == DLQ_CONTEXT_TEST_KEY) {
@@ -168,7 +170,13 @@ class KSTopologyTest extends BaseKStreamApplicationTests {
         send(SOURCE, BORADCAST_KEY_TRIGGER, 777L);
         ConsumerRecord<Integer, String> b1 = waitForRecordFrom(BROADCAST_TOPIC);
         ConsumerRecord<Integer, String> b2 = waitForRecordFrom(BROADCAST_TOPIC);
-        assertNotEquals(b1.partition(), b2.partition());
+        ensureEmptyTopic(BROADCAST_TOPIC);
+
+        assertEquals(Set.of(0, 1), Set.of(b1.partition(), b2.partition()));
+        for (ConsumerRecord<Integer, String> b : List.of(b1, b2)) {
+            assertEquals("B13", b.value());
+            assertEquals(BORADCAST_KEY_TRIGGER, b.key());
+        }
     }
 
     @Test

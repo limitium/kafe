@@ -14,7 +14,6 @@ import org.apache.kafka.streams.processor.StateStore;
 import org.apache.kafka.streams.processor.api.ProcessorContext;
 import org.apache.kafka.streams.processor.api.Record;
 import org.apache.kafka.streams.processor.api.RecordMetadata;
-import org.apache.kafka.streams.processor.internals.PartitionProvider;
 import org.apache.kafka.streams.state.IndexedKeyValueStore;
 import org.apache.kafka.streams.state.KeyValueStore;
 import org.apache.kafka.streams.state.WrappedIndexedKeyValueStore;
@@ -45,8 +44,6 @@ public class ExtendedProcessorContext<KIn, VIn, KOut, VOut> extends ProcessorCon
     private final TradeDateEvaluator<KIn, VIn, KOut, VOut> tradeDateEvaluator;
     private LocalDate tradeDate;
 
-    private final PartitionProvider partitionProvider;
-
     public ExtendedProcessorContext(ProcessorContext<KOut, VOut> context, ProcessorMeta<KIn, VIn, KOut, VOut> processorMeta) {
         this(context, processorMeta, (incoming, ctx) -> TradeDateEvaluator.fromRecordTimestamp(incoming));
     }
@@ -56,8 +53,6 @@ public class ExtendedProcessorContext<KIn, VIn, KOut, VOut> extends ProcessorCon
         this.processorMeta = processorMeta;
         this.tradeDateEvaluator = tradeDateEvaluator;
         this.sequencer = new Sequencer(this::currentLocalTimeMs, (Integer) context.appConfigs().getOrDefault(SEQUENCER_NAMESPACE, 0), context.taskId().partition());
-        //@todo add broadcasts to processor meta and populate partitions data on startup
-        this.partitionProvider = new PartitionProvider(context);
     }
 
     Map<String, StateStore> stores = new HashMap<>();
@@ -134,22 +129,25 @@ public class ExtendedProcessorContext<KIn, VIn, KOut, VOut> extends ProcessorCon
     }
 
     /**
-     * Broadcast message to all topic partitions
+     * Broadcast message to all topic partitions: one send, the {@link Broadcast} sink's partitioner multicasts it.
+     * Every copy is the same record: same key, value, timestamp and headers.
      *
      * @param broadcast broadcast definition
-     * @param value     message to send
+     * @param record    message to send
+     * @param <KOutl>   topic key type
      * @param <VOutl>   topic value type
      */
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public <VOutl> void broadcast(Broadcast<VOutl> broadcast, VOutl value) {
-        int partitions = partitionProvider.getPartitionsCount(broadcast.topic().topic);
-        if (partitions < 1) {
-            throw new RuntimeException("At least one partition must exists for topic " + broadcast.topic().topic);
-        }
-        for (int partition = 0; partition < partitions; partition++) {
-            Record<Integer, VOutl> record = new Record<>(partition, value, currentLocalTimeMs(), Optional.ofNullable(incomingRecord).map(Record::headers).orElse(null));
-            send(broadcast.topic(), record);
-        }
+    public <KOutl, VOutl> void broadcast(Broadcast<KOutl, VOutl> broadcast, Record<KOutl, VOutl> record) {
+        send(broadcast.topic(), record);
+    }
+
+    /**
+     * Broadcast message with a {@code null} key, the current time and the incoming message headers to all topic partitions.
+     *
+     * @see #broadcast(Broadcast, Record)
+     */
+    public <KOutl, VOutl> void broadcast(Broadcast<KOutl, VOutl> broadcast, VOutl value) {
+        broadcast(broadcast, new Record<>(null, value, currentLocalTimeMs(), Optional.ofNullable(incomingRecord).map(Record::headers).orElse(null)));
     }
 
     public boolean hasDLQ() {
