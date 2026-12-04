@@ -9,3 +9,12 @@ rootProject.name = 'kafe'
 include 'kscore' //general dependency for all kafka stream applications, provided as lib
 include 'sequencer' // should be used as lib, in others projects
 include 'ksmodel'
+include 'ksdmn' // DMN rules camunda-eval deploys, in a global store of a kscore application
+
+// camunda-eval's evaluator library (limitium.art.camunda:evaluator), which ksdmn evaluates with.
+// Built from a checkout next to this one when there is one; otherwise it has to come from an
+// artifact repository. kscore itself does not need it.
+def camundaEval = file('../extb/camunda-eval')
+if (camundaEval.isDirectory()) {
+    includeBuild(camundaEval)
+}
